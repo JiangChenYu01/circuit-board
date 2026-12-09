@@ -15,6 +15,8 @@ import net.minecraft.world.item.component.CustomData;
 public final class BoardDesign {
     /** 存在物品自定义数据里的键名。 */
     private static final String KEY = "circuit_board_design";
+    /** 当前存档格式：格子按「非空 (index<<8 | value)」稀疏存放，空板几乎不占字节。 */
+    private static final int FORMAT_SPARSE = 2;
 
     /** cells 是面板数据，flies 是面板上的飞线，number 是板号，copies 是这块板已经复制过几份。 */
     public record Data(int[] cells, int[] flies, int number, int copies) {
@@ -23,11 +25,62 @@ public final class BoardDesign {
     private BoardDesign() {
     }
 
+    /** 把运行时密排 cells 编成稀疏数组，只保留非空格。 */
+    public static int[] encodeSparse(int[] cells) {
+        if (cells == null) {
+            return new int[0];
+        }
+        int count = 0;
+        for (int i = 0; i < BoardData.CELL_COUNT; i++) {
+            if (BoardData.get(cells, i) != 0) {
+                count++;
+            }
+        }
+        int[] data = new int[count];
+        int at = 0;
+        for (int i = 0; i < BoardData.CELL_COUNT; i++) {
+            int value = BoardData.get(cells, i);
+            if (value != 0) {
+                data[at++] = (i << 8) | value;
+            }
+        }
+        return data;
+    }
+
+    /** 把稀疏数组还原成运行时密排 cells。 */
+    public static int[] decodeSparse(int[] sparse) {
+        int[] cells = BoardData.emptyCells();
+        if (sparse == null) {
+            return cells;
+        }
+        for (int packed : sparse) {
+            int index = packed >>> 8;
+            int value = packed & 0xFF;
+            if (index >= 0 && index < BoardData.CELL_COUNT && value != 0) {
+                BoardData.set(cells, index, value);
+            }
+        }
+        return cells;
+    }
+
+    /** 旧 16x16 的飞线两端格子下标要换算到 32x32。 */
+    public static int[] upgradeFlies(int[] flies) {
+        if (flies == null) {
+            return null;
+        }
+        int[] out = flies.clone();
+        for (int i = 0; i < out.length; i++) {
+            out[i] = BoardData.upgradeCellIndex(out[i]);
+        }
+        return out;
+    }
+
     /** 造一块带设计的电路板物品；copyIndex > 0 时名字叫「N号电路板复制品M」。 */
     public static ItemStack createStack(int number, int copies, int[] cells, int[] flies, int copyIndex) {
         ItemStack stack = new ItemStack(ModRegistry.CIRCUIT_BOARD_ITEM.get());
         CompoundTag design = new CompoundTag();
-        design.putIntArray("cells", cells == null ? new int[0] : cells.clone());
+        design.putInt("format", FORMAT_SPARSE);
+        design.putIntArray("cells_v2", encodeSparse(cells));
         design.putIntArray("flies", flies == null ? new int[0] : flies.clone());
         design.putInt("number", number);
         design.putInt("copies", copies);
@@ -53,13 +106,26 @@ public final class BoardDesign {
             return null;
         }
         CompoundTag design = root.getCompoundOrEmpty(KEY);
-        int[] cells = design.getIntArray("cells").orElse(null);
-        if (cells != null && cells.length != BoardData.INT_COUNT) {
-            cells = null;
+        int format = design.getIntOr("format", 1);
+        int[] cells;
+        if (format >= FORMAT_SPARSE) {
+            int[] sparse = design.getIntArray("cells_v2").orElse(null);
+            cells = sparse == null ? null : decodeSparse(sparse);
+        } else {
+            int[] old = design.getIntArray("cells").orElse(null);
+            if (old != null && old.length == BoardData.LEGACY_INT_COUNT) {
+                cells = BoardData.upgradeFrom16(old);
+            } else if (old != null && old.length == BoardData.LEGACY_NIBBLE_INT_COUNT) {
+                cells = BoardData.fromLegacy(old);
+            } else {
+                cells = null;
+            }
         }
         int[] flies = design.getIntArray("flies").orElse(null);
         if (flies != null && flies.length % 2 != 0) {
             flies = null;
+        } else if (flies != null && format < FORMAT_SPARSE) {
+            flies = upgradeFlies(flies);
         }
         return new Data(cells, flies, design.getIntOr("number", 0), design.getIntOr("copies", 0));
     }

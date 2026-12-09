@@ -422,7 +422,9 @@ public class CircuitBoardBlockEntity extends BlockEntity {
         if (!isMaster()) {
             return;
         }
-        output.putIntArray("cells", cells);
+        // 新存档：只存非空格，空板几乎不写字节；键名带版本，旧板走下面的迁移分支
+        output.putInt("format", 2);
+        output.putIntArray("cells_v2", BoardDesign.encodeSparse(cells));
         output.putIntArray("wires", encodeWires());
         output.putIntArray("flies", encodeFlies());
         output.putIntArray("charge", encodeCharge());
@@ -433,14 +435,26 @@ public class CircuitBoardBlockEntity extends BlockEntity {
     @Override
     protected void loadAdditional(ValueInput input) {
         super.loadAdditional(input);
-        int[] loadedCells = input.getIntArray("cells").orElse(null);
-        if (loadedCells != null && loadedCells.length == BoardData.INT_COUNT) {
-            System.arraycopy(loadedCells, 0, cells, 0, BoardData.INT_COUNT);
-        } else if (loadedCells != null && loadedCells.length == BoardData.LEGACY_INT_COUNT) {
-            System.arraycopy(BoardData.fromLegacy(loadedCells), 0, cells, 0, BoardData.INT_COUNT);
+        int format = input.getIntOr("format", 1);
+        if (format >= 2) {
+            int[] sparse = input.getIntArray("cells_v2").orElse(null);
+            if (sparse != null) {
+                System.arraycopy(BoardDesign.decodeSparse(sparse), 0, cells, 0, BoardData.INT_COUNT);
+            }
+        } else {
+            int[] loadedCells = input.getIntArray("cells").orElse(null);
+            if (loadedCells != null && loadedCells.length == BoardData.LEGACY_INT_COUNT) {
+                System.arraycopy(BoardData.upgradeFrom16(loadedCells), 0, cells, 0, BoardData.INT_COUNT);
+            } else if (loadedCells != null && loadedCells.length == BoardData.LEGACY_NIBBLE_INT_COUNT) {
+                System.arraycopy(BoardData.fromLegacy(loadedCells), 0, cells, 0, BoardData.INT_COUNT);
+            }
         }
         decodeWires(input.getIntArray("wires").orElse(null));
-        decodeFlies(input.getIntArray("flies").orElse(null));
+        int[] loadedFlies = input.getIntArray("flies").orElse(null);
+        if (format < 2) {
+            loadedFlies = BoardDesign.upgradeFlies(loadedFlies);
+        }
+        decodeFlies(loadedFlies);
         decodeCharge(input.getIntArray("charge").orElse(null));
         number = input.getIntOr("number", 0);
         copyCount = input.getIntOr("copies", 0);
@@ -460,7 +474,8 @@ public class CircuitBoardBlockEntity extends BlockEntity {
     public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
         CompoundTag tag = new CompoundTag();
         CircuitBoardBlockEntity m = master();
-        tag.putIntArray("cells", m != null ? m.cells : cells);
+        tag.putInt("format", 2);
+        tag.putIntArray("cells_v2", BoardDesign.encodeSparse(m != null ? m.cells : cells));
         tag.putIntArray("pins", encodePins(m != null ? m.pinOutput : pinOutput));
         tag.putIntArray("ins", encodePins(m != null ? m.pinInput : pinInput));
         tag.putIntArray("cells_on", encodeCellsOn(m != null ? m.cellPowered : cellPowered));
@@ -485,7 +500,7 @@ public class CircuitBoardBlockEntity extends BlockEntity {
     }
 
     private static int[] encodePins(boolean[] pins) {
-        int[] data = new int[2];
+        int[] data = new int[(BoardData.PIN_COUNT + 31) / 32];
         for (int pin = 0; pin < BoardData.PIN_COUNT; pin++) {
             if (pins[pin]) {
                 data[pin >> 5] |= 1 << (pin & 31);
@@ -495,7 +510,7 @@ public class CircuitBoardBlockEntity extends BlockEntity {
     }
 
     private void decodePins(int[] data) {
-        if (data == null || data.length != 2) {
+        if (data == null || data.length != (BoardData.PIN_COUNT + 31) / 32) {
             return;
         }
         for (int pin = 0; pin < BoardData.PIN_COUNT; pin++) {
@@ -504,7 +519,7 @@ public class CircuitBoardBlockEntity extends BlockEntity {
     }
 
     private void decodePinInput(int[] data) {
-        if (data == null || data.length != 2) {
+        if (data == null || data.length != (BoardData.PIN_COUNT + 31) / 32) {
             return;
         }
         for (int pin = 0; pin < BoardData.PIN_COUNT; pin++) {

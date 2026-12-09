@@ -76,3 +76,16 @@ JAVA_TOOL_OPTIONS='-Djavax.net.ssl.trustStoreType=WINDOWS-ROOT' \
 - 首次进世界实测发现 GUI 按钮全部点不动、板面左键画不出线。根因不是渲染，而是输入：26.3 用 SDL3 后端，`MouseButtonInfo.button()` 直接取 `SDL_MouseButtonEvent.button()`；左键 = 1、右键 = 3，而面板逻辑沿用 26.2 的 GLFW 习惯（左 0、右 1）。结果是左键被当成右键擦除 / 消费，右键落到 `super.mouseClicked` 被忽略。
 - 已在 `BoardScreen` / `TerminalScreen` 加 `legacyButton()` 归一化按钮码后重建，`build` 成功，客户端重启无异常。请重新进世界实测左键画线、工具按钮、右键关闭面板。
 - 26.3 的 NeoForge 更新日志中 `网络包方向/长度限制`、`BlockItemTagId` 等改动未触及本模组使用的 API（编译期无报错），但连线 / 拆线等交互仍需实测。
+
+## 网格扩展：16×16 → 32×32（feature/grid-32 分支）
+
+保持板子仍占 2×2 方块，只提高绘制密度：`BoardData.SIZE` 16→32，每方块 8×8→16×16 格，格子边长 1/8→1/16 方块。总格数 256→**1024**，针脚位 64→128。主分支 PR #1 不受影响，扩展在 `feature/grid-32` 上做。
+
+配套改动：
+
+- `BoardData.pin()` 的 `& 15` 改为 `& (SIZE - 1)`；`BoardPart.owns()` 的 `along / 8` 改为 `/ CELLS_PER_BLOCK`；`BoardScreen` 最小格宽 8→4 像素，保证小窗口也能完整显示 32×32。
+- `CircuitBoardBlockEntity.encodePins()` 原来固定 2 个 int（64 针脚），改为按 `PIN_COUNT` 计算（现为 4 个 int）。
+- **存档格式改为稀疏存储**：运行时仍是每格 1 字节的密排数组，但 NBT / 物品自定义数据写 `format=2` + `cells_v2`，只保存非空格 `(index << 8) | value`；空板几乎不占字节。旧 `cells` 数组按版本迁移：64 int 的 16×16 字节打包数据用 `upgradeFrom16()`，32 int 的 4-bit 老数据用 `fromLegacy()`，飞线两端下标一起换算到 32×32。
+- 客户端同步包 `getUpdateTag()` 也走稀疏格式，减少包体。
+
+验证：`./gradlew build` 成功，客户端已重启到标题画面，无 ERROR / Exception。进世界后的 32×32 绘制、旧板迁移仍需实测。

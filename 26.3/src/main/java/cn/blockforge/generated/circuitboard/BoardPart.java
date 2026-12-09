@@ -82,10 +82,10 @@ public enum BoardPart implements StringRepresentable {
         int side = BoardData.pinSide(pin);
         int along = BoardData.pinAlong(pin);
         return switch (side) {
-            case 0 -> dz == 0 && along / 8 == dx;
-            case 1 -> dx == 1 && along / 8 == dz;
-            case 2 -> dz == 1 && along / 8 == dx;
-            default -> dx == 0 && along / 8 == dz;
+            case 0 -> dz == 0 && along / BoardData.CELLS_PER_BLOCK == dx;
+            case 1 -> dx == 1 && along / BoardData.CELLS_PER_BLOCK == dz;
+            case 2 -> dz == 1 && along / BoardData.CELLS_PER_BLOCK == dx;
+            default -> dx == 0 && along / BoardData.CELLS_PER_BLOCK == dz;
         };
     }
 }

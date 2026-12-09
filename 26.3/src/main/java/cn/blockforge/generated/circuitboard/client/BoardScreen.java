@@ -219,7 +219,7 @@ public class BoardScreen extends Screen {
         int budgetW = this.width - (MARGIN * 2 + strip * 2 + 6 + panelW);
         int budgetH = this.height - (MARGIN * 2 + HEADER_H + strip * 2 + bottomH);
         int maxCell = Math.min(budgetW / BoardData.SIZE, budgetH / BoardData.SIZE);
-        this.cell = Math.max(8, Math.min(14, maxCell));
+        this.cell = Math.max(4, Math.min(14, maxCell));
         this.boardPx = cell * BoardData.SIZE;
 
         int contentH = Math.max(boardPx + strip * 2 + bottomH, panelH);

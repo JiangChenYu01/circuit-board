@@ -3,29 +3,35 @@ package cn.blockforge.generated.circuitboard;
 import net.minecraft.core.Direction;
 
 /**
- * 电路板的面板数据：16x16 个格子，每格 1 字节（低 4 位是类型，高 4 位是元件朝向）。
+ * 电路板的面板数据：32x32 个格子，每格 1 字节（低 4 位是类型，高 4 位是元件朝向）。
  * 这里只放纯数学和几何，不带任何 Minecraft 状态，方便客户端界面和服务端逻辑共用。
  *
- * <p>整块板在世界上占 2x2 个方块，所以一格是 1/8 方块；下面的几何坐标都用「板子空间」：
+ * <p>整块板在世界上占 2x2 个方块，所以一格是 1/16 方块；下面的几何坐标都用「板子空间」：
  * x、z 从 0 到 {@link #BOARD_BLOCKS}，y 从 0 到 1。渲染某个方块时减去它在板里的偏移就行。</p>
  */
 public final class BoardData {
     /** 面板一边的格子数。 */
-    public static final int SIZE = 16;
+    public static final int SIZE = 32;
     /** 面板每边占几个方块（一块板 2x2 方块）。 */
     public static final int BOARD_BLOCKS = 2;
     /** 一个方块对应几格。 */
     public static final int CELLS_PER_BLOCK = SIZE / BOARD_BLOCKS;
     /** 面板格子总数。 */
     public static final int CELL_COUNT = SIZE * SIZE;
-    /** 一个 int 里塞 4 格（每格 1 字节）。 */
+    /** 运行时一个 int 里塞 4 格（每格 1 字节）。 */
     public static final int CELLS_PER_INT = 4;
-    /** cells 数组长度。 */
+    /** 运行时 cells 数组长度。 */
     public static final int INT_COUNT = CELL_COUNT / CELLS_PER_INT;
-    /** 上一版存档的格式：每格 4 bit，一个 int 装 8 格（读老存档时用）。 */
-    public static final int LEGACY_INT_COUNT = CELL_COUNT / 8;
-    /** 针脚总数：4 边 x 每边 16 个。 */
-    public static final int PIN_COUNT = 64;
+    /** 旧版 16x16 面板的一边格数，用于迁移旧存档。 */
+    public static final int LEGACY_SIZE = 16;
+    /** 旧版面板格子总数。 */
+    public static final int LEGACY_CELL_COUNT = LEGACY_SIZE * LEGACY_SIZE;
+    /** 旧版 16x16 的字节打包数组长度（每 int 4 字节）。 */
+    public static final int LEGACY_INT_COUNT = LEGACY_CELL_COUNT / CELLS_PER_INT;
+    /** 更老一版的 4-bit 打包数组长度（每 int 8 格）。 */
+    public static final int LEGACY_NIBBLE_INT_COUNT = LEGACY_CELL_COUNT / 8;
+    /** 针脚总数：4 边 x 每边 32 个。 */
+    public static final int PIN_COUNT = 4 * SIZE;
     /** 一格在世界里的边长（方块为单位）。 */
     public static final float CELL_SIZE = 1.0F / CELLS_PER_BLOCK;
 
@@ -363,18 +369,38 @@ public final class BoardData {
         };
     }
 
-    /** 把旧版（每格 4 bit）的格子数据转成新格式，老存档不至于白掉。 */
-    public static int[] fromLegacy(int[] legacy) {
+    /** 旧 16x16 格子索引换算到 32x32：行列不变，内容留在左上角。 */
+    public static int upgradeCellIndex(int oldIndex) {
+        return (oldIndex / LEGACY_SIZE) * SIZE + oldIndex % LEGACY_SIZE;
+    }
+
+    /** 把旧版 16x16 的字节打包数据升级到当前 32x32 网格。 */
+    public static int[] upgradeFrom16(int[] oldCells) {
         int[] cells = emptyCells();
-        for (int i = 0; i < CELL_COUNT; i++) {
-            int value = (legacy[i >> 3] >>> ((i & 7) * 4)) & 0xF;
-            set(cells, i, make(value & 3, (value >> 2) & 3));
+        if (oldCells == null) {
+            return cells;
+        }
+        for (int i = 0; i < LEGACY_CELL_COUNT; i++) {
+            int value = (oldCells[i >> 2] >>> ((i & 3) * 8)) & 0xFF;
+            if (value != 0) {
+                set(cells, upgradeCellIndex(i), value);
+            }
         }
         return cells;
     }
 
+    /** 把更老一版（每格 4 bit、32 个 int）的格子数据转成当前格式。 */
+    public static int[] fromLegacy(int[] legacy) {
+        int[] oldCells = new int[LEGACY_INT_COUNT];
+        for (int i = 0; i < LEGACY_CELL_COUNT; i++) {
+            int value = (legacy[i >> 3] >>> ((i & 7) * 4)) & 0xF;
+            set(oldCells, i, make(value & 3, (value >> 2) & 3));
+        }
+        return upgradeFrom16(oldCells);
+    }
+
     public static int pin(int side, int along) {
-        return (side & 3) * SIZE + (along & 15);
+        return (side & 3) * SIZE + (along & (SIZE - 1));
     }
 
     public static int pinSide(int pin) {
